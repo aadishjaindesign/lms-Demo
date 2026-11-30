@@ -379,10 +379,6 @@ export default function StudentCoursesPage() {
                 const timeMatch = (course.name || "").match(/(\d{1,2}(?::\d{2})?\s*(?:AM|PM|am|pm))/i);
                 if (timeMatch) {
                   timeBadge = timeMatch[0].toUpperCase();
-                } else if (idx === 0) {
-                  timeBadge = "9:00 AM";
-                } else if (idx === 1) {
-                  timeBadge = "10:30 AM";
                 }
 
                 const totalLessons = course.videoCount || 0;
@@ -628,35 +624,31 @@ export default function StudentCoursesPage() {
                     <IoImageOutline className="w-6 h-6 text-gray-200" />
                   </div>
 
-                  {/* Bottom: Timing/Room & Course Title */}
+                  {/* Bottom: Real Course Name & Description from Admin */}
                   <div>
                     <h3 className="text-base font-extrabold text-white tracking-tight leading-snug line-clamp-1">
-                      {course.timing || "9 AM Classroom 2"}
+                      {course.name || course.title}
                     </h3>
                     <p className="text-xs font-medium text-gray-400 mt-1 line-clamp-1">
-                      {course.name || course.title || "Graphic Design"}
+                      {course.description || (course.videoCount > 0 ? `${course.videoCount} lessons` : "Course lectures & labs")}
                     </p>
                   </div>
                 </Link>
               ))
             ) : (
-              <Link
-                href="/student/course/"
-                onClick={playClickSound}
-                className="app-course-card group"
-              >
-                <div className="w-12 h-12 rounded-full bg-white/10 border border-white/10 flex items-center justify-center text-white/90 group-hover:scale-105 transition-transform">
+              <div className="app-course-card">
+                <div className="w-12 h-12 rounded-full bg-white/10 border border-white/10 flex items-center justify-center text-white/90">
                   <IoImageOutline className="w-6 h-6 text-gray-200" />
                 </div>
                 <div>
                   <h3 className="text-base font-extrabold text-white tracking-tight leading-snug">
-                    9 AM Classroom 2
+                    No courses assigned
                   </h3>
                   <p className="text-xs font-medium text-gray-400 mt-1">
-                    Graphic Design
+                    Contact your coordinator
                   </p>
                 </div>
-              </Link>
+              </div>
             )}
 
             {/* 2-3 Locked Preview Cards as requested */}
