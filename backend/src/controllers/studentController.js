@@ -38,6 +38,12 @@ export const createStudent = async (req, res) => {
       return res.status(400).json({ error: 'Phone number must be exactly 10 digits' });
     }
 
+    // Same phone number se dusri ID na bane
+    const existingStudent = await Student.findOne({ phone }).select('studentId').lean();
+    if (existingStudent) {
+      return res.status(409).json({ error: `This phone number is already registered (Student ID: ${existingStudent.studentId})` });
+    }
+
     const prefix = 'STU-JC';
 
     const counter = await Counter.findByIdAndUpdate(
