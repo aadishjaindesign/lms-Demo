@@ -15,6 +15,7 @@ import courseRoutes from './routes/courseRoutes.js';
 import videoRoutes from './routes/videoRoutes.js';
 import adminRoutes from './routes/adminRoutes.js';
 import { startVideoCleanupScheduler } from './services/videoCleanupService.js';
+import { startLiveUpdates } from './services/liveService.js';
 import { startKeepAlive } from './services/keepAliveService.js';
 import { testErpBridgeConnection } from './services/erp/httpAdapter.js';
 
@@ -111,6 +112,9 @@ const startServer = async () => {
   // Start the video cleanup scheduler
   startVideoCleanupScheduler();
   
+  // Push every database change to the open pages
+  startLiveUpdates();
+
   // Start keep-alive service to prevent Render from sleeping
   startKeepAlive();
   

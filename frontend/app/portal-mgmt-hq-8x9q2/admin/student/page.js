@@ -3,6 +3,7 @@ import { useState, useEffect } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { fetchApi } from "@/lib/api";
+import { useLiveRefresh } from "@/lib/live";
 import { istDateKey, addYearsToDateKey } from "@/lib/istDate";
 import { Suspense } from "react";
 
@@ -18,9 +19,12 @@ function StudentDetailsContent() {
   const [isAssignModalOpen, setIsAssignModalOpen] = useState(false);
   const [editingAccess, setEditingAccess] = useState(null);
 
-  const fetchStudentData = async () => {
-    setLoading(true);
-    setError("");
+  // silent: background refresh, keeps the page (and any open form) on screen
+  const fetchStudentData = async ({ silent = false } = {}) => {
+    if (!silent) {
+      setLoading(true);
+      setError("");
+    }
     try {
       const [studentRes, accessRes, coursesRes] = await Promise.all([
         fetchApi(`/students/${id}`),
@@ -39,7 +43,7 @@ function StudentDetailsContent() {
         setCourses((await coursesRes.json()).filter(c => c.status === 'active'));
       }
     } catch (err) {
-      setError(err.message);
+      if (!silent) setError(err.message);
     } finally {
       setLoading(false);
     }
@@ -48,6 +52,7 @@ function StudentDetailsContent() {
   useEffect(() => {
     fetchStudentData();
   }, [id]);
+  useLiveRefresh(["students", "access", "courses"], () => fetchStudentData({ silent: true }));
 
   const handleDeleteAccess = async (accessId) => {
     if (!confirm("Are you sure you want to permanently delete this course access? This action cannot be undone.")) return;

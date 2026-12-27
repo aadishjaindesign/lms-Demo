@@ -12,8 +12,8 @@ export default function PwaInstall() {
       if (process.env.NODE_ENV === "production") {
         navigator.serviceWorker.register("/sw.js").catch(() => {});
       } else {
-        // In dev a service worker serves stale chunks and breaks rendering: remove any old one
-        navigator.serviceWorker.getRegistrations().then((rs) => rs.forEach((r) => r.unregister()));
+        // In dev cached chunks break rendering: run the service worker for notifications only
+        navigator.serviceWorker.register("/sw.js?push-only=1").catch(() => {});
         if (window.caches) caches.keys().then((ks) => ks.forEach((k) => caches.delete(k)));
       }
     }

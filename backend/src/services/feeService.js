@@ -1,5 +1,6 @@
 import FeeRecord from '../models/FeeRecord.js';
 import Student from '../models/Student.js';
+import { notifyFeePayment } from './notificationService.js';
 import { fetchStudentFeeDetails } from './erp/httpAdapter.js';
 
 /**
@@ -45,6 +46,7 @@ export const processFeeSyncJob = async ({ studentId, enrollmentNumber }) => {
       lastSyncedAt: new Date(),
     };
 
+    const previous = await FeeRecord.findOne({ studentId }).select('paidAmount').lean();
     const feeRecord = await FeeRecord.findOneAndUpdate(
       { studentId },
       updatePayload,
@@ -52,6 +54,9 @@ export const processFeeSyncJob = async ({ studentId, enrollmentNumber }) => {
     );
 
     console.log(`[FEE_SYNC_JOB] ✓ Synced fees for ${targetEnrollment}: Total=₹${totalAmount}, Paid=₹${paidAmount}, Due=₹${dueAmount}, Status=${feeStatus}`);
+    if (previous && paidAmount > previous.paidAmount) {
+      await notifyFeePayment(studentId, paidAmount - previous.paidAmount, dueAmount);
+    }
     return feeRecord;
   } catch (error) {
     console.error(`[FEE_SYNC_JOB] Error syncing fees for student ${studentId}:`, error.message);

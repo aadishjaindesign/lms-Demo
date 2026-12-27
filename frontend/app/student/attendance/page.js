@@ -2,6 +2,7 @@
 
 import { useState, useEffect, useMemo, useRef, useCallback } from "react";
 import { fetchApi } from "@/lib/api";
+import { useLiveRefresh } from "@/lib/live";
 import { useIsoLayoutEffect, readStudentCache, writeStudentCache } from "@/lib/studentCache";
 import { HOLIDAYS as SHARED_HOLIDAYS, istDateKey } from "@/lib/attendanceStats";
 import { getPunchLocationPayload, getCampusStatus } from "@/lib/geolocation";
@@ -168,6 +169,7 @@ export default function StudentAttendancePage() {
   useEffect(() => {
     loadAttendance();
   }, [loadAttendance]);
+  useLiveRefresh(["attendance"], loadAttendance);
 
   // Live campus status for the location chip (re-checked when the student returns to the tab)
   const [campusStatus, setCampusStatus] = useState({ state: "checking" });
@@ -183,6 +185,7 @@ export default function StudentAttendancePage() {
     }
   }, []);
 
+  useLiveRefresh(["geofence"], refreshCampusStatus);
   useEffect(() => {
     refreshCampusStatus();
     const onVisible = () => {

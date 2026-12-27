@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState, useEffect, useCallback } from "react";
 import {
   useIsoLayoutEffect,
   readCachedStudent,
@@ -11,9 +11,10 @@ import Link from "next/link";
 import { LockIcon } from "@/components/DashboardIcons";
 import { useFreeAccessExpired } from "@/lib/useFreeAccess";
 import { fetchApi } from "@/lib/api";
+import { useLiveRefresh } from "@/lib/live";
+import { NotificationBell } from "@/components/Notifications";
 import { computeMonthAttendance } from "@/lib/attendanceStats";
 import {
-  BellIcon as IoNotifications,
   GearIcon as IoSettingsSharp,
   LockIcon as IoLockClosed,
   ImageIcon as IoImageOutline,
@@ -100,7 +101,7 @@ export default function StudentCoursesPage() {
     setMounted(true);
   }, []);
 
-  useEffect(() => {
+  const fetchData = useCallback(async () => {
     const readJson = async (result) => {
       if (result.status !== "fulfilled" || !result.value?.ok) return null;
       try {
@@ -110,38 +111,39 @@ export default function StudentCoursesPage() {
       }
     };
 
-    const fetchData = async () => {
-      try {
-        // allSettled: one failing API must not hide the data from the others
-        const [coursesRes, dashRes, attRes] = await Promise.allSettled([
-          fetchApi("/student/courses"),
-          fetchApi("/student/dashboard"),
-          fetchApi("/student/attendance"),
-        ]);
+    try {
+      // allSettled: one failing API must not hide the data from the others
+      const [coursesRes, dashRes, attRes] = await Promise.allSettled([
+        fetchApi("/student/courses"),
+        fetchApi("/student/dashboard"),
+        fetchApi("/student/attendance"),
+      ]);
 
-        const [coursesJson, dashJson, attJson] = await Promise.all([
-          readJson(coursesRes),
-          readJson(dashRes),
-          readJson(attRes),
-        ]);
+      const [coursesJson, dashJson, attJson] = await Promise.all([
+        readJson(coursesRes),
+        readJson(dashRes),
+        readJson(attRes),
+      ]);
 
-        const freshCourses = coursesJson ? (Array.isArray(coursesJson) ? coursesJson : []) : null;
-        if (freshCourses) {
-          setCourses(freshCourses);
-          writeStudentCache("courses", freshCourses);
-        }
-        if (dashJson) setDashboardData(dashJson);
-        if (attJson) {
-          setAttendanceData(attJson);
-          writeStudentCache("attendance", attJson);
-        }
-      } catch (err) {
-        console.error("Failed to load student dashboard data", err);
-      } finally {
-        setLoading(false);
+      const freshCourses = coursesJson ? (Array.isArray(coursesJson) ? coursesJson : []) : null;
+      if (freshCourses) {
+        setCourses(freshCourses);
+        writeStudentCache("courses", freshCourses);
       }
-    };
+      if (dashJson) setDashboardData(dashJson);
+      if (attJson) {
+        setAttendanceData(attJson);
+        writeStudentCache("attendance", attJson);
+      }
+    } catch (err) {
+      console.error("Failed to load student dashboard data", err);
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+  useLiveRefresh(["courses", "access", "videos", "attendance", "fees", "students"], fetchData);
 
+  useEffect(() => {
     fetchData();
 
     // Check stored notify preference and watched lessons
@@ -163,7 +165,7 @@ export default function StudentCoursesPage() {
         setWatchedMap(map);
       }
     } catch (e) {}
-  }, []);
+  }, [fetchData]);
 
   const handleNotify = () => {
     playClickSound();
@@ -501,15 +503,7 @@ export default function StudentCoursesPage() {
           {/* Right: Notifications & Settings Icons */}
           <div className="flex items-center gap-2.5">
             {/* Notification Bell */}
-            <button
-              type="button"
-              onClick={handleNotify}
-              className="app-icon-circle bg-white/5 hover:bg-white/10 text-gray-300 hover:text-white transition-colors relative"
-              title={isNotified ? "Notifications active" : "Enable notifications"}
-            >
-              <IoNotifications className="w-5 h-5 text-amber-400" />
-              <span className="absolute top-2.5 right-2.5 w-2 h-2 rounded-full bg-emerald-400 ring-2 ring-[#070606]" />
-            </button>
+            <NotificationBell className="app-icon-circle" />
 
             {/* Settings Gear */}
             <Link

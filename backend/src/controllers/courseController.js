@@ -1,6 +1,7 @@
 import Course from '../models/Course.js';
 import Video from '../models/Video.js';
 import CourseAccess from '../models/CourseAccess.js';
+import Student from '../models/Student.js';
 import { r2Client } from '../config/r2.js';
 import { DeleteObjectCommand } from '@aws-sdk/client-s3';
 import { cloudinary } from '../config/cloudinary.js';
@@ -178,8 +179,12 @@ export const deleteCourse = async (req, res) => {
     // 4. Delete Video DB records (all succeeded)
     await Video.deleteMany({ courseId: id });
 
-    // 5. Delete CourseAccess records
-    await CourseAccess.deleteMany({ courseId: id });
+    // 5. Delete CourseAccess records and the course's id from every student's assignedCourses,
+    //    otherwise the admin student list keeps counting the deleted course
+    await Promise.all([
+      CourseAccess.deleteMany({ courseId: id }),
+      Student.updateMany({ assignedCourses: String(id) }, { $pull: { assignedCourses: String(id) } }),
+    ]);
 
     // 6. Delete Course
     await Course.findByIdAndDelete(id);

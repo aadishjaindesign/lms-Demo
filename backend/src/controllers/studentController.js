@@ -2,14 +2,26 @@ import bcrypt from 'bcryptjs';
 import crypto from 'crypto';
 import Student from '../models/Student.js';
 import Counter from '../models/Counter.js';
+import Notification from '../models/Notification.js';
+import PushSubscription from '../models/PushSubscription.js';
 import CourseAccess from '../models/CourseAccess.js';
+import Course from '../models/Course.js';
 import { invalidateUserSessionCache } from '../middleware/authMiddleware.js';
 import { encryptPassword, decryptPassword } from '../utils/passwordVault.js';
 
 export const getStudents = async (req, res) => {
   try {
-    const students = await Student.find().select('-password -plainPassword').sort({ createdAt: -1 });
-    res.status(200).json(students);
+    const [students, courseIds] = await Promise.all([
+      Student.find().select('-password -plainPassword').sort({ createdAt: -1 }).lean(),
+      Course.distinct('_id'),
+    ]);
+    // assignedCourses can still hold ids of courses deleted before cleanup existed;
+    // only count courses that exist right now
+    const liveCourses = new Set(courseIds.map(String));
+    res.status(200).json(students.map((s) => ({
+      ...s,
+      assignedCourses: (s.assignedCourses || []).filter((cid) => liveCourses.has(String(cid))),
+    })));
   } catch (error) {
     res.status(500).json({ error: 'Failed to fetch students' });
   }
@@ -135,6 +147,10 @@ export const deleteStudent = async (req, res) => {
     const student = await Student.findByIdAndDelete(id);
     if (!student) return res.status(404).json({ error: 'Student not found' });
     invalidateUserSessionCache(id);
+    await Promise.all([
+      Notification.deleteMany({ studentId: id }),
+      PushSubscription.deleteMany({ studentId: id }),
+    ]);
     res.status(200).json({ success: true });
   } catch (error) {
     res.status(500).json({ error: 'Failed to delete student' });

@@ -3,6 +3,8 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { fetchApi } from "@/lib/api";
 import { useState, useEffect } from "react";
+import { useLiveConnection, useLiveRefresh } from "@/lib/live";
+import { NotificationProvider, NotificationBell } from "@/components/Notifications";
 import SessionConflictModal from "@/components/SessionConflictModal";
 import MobileBottomNav from "@/components/MobileBottomNav";
 import StudentSidebar from "@/components/StudentSidebar";
@@ -34,6 +36,20 @@ export default function StudentLayout({ children }) {
     window.addEventListener("student_profile_updated", handleProfileUpdate);
     return () => window.removeEventListener("student_profile_updated", handleProfileUpdate);
   }, []);
+
+  const isPublicPage = /^\/student\/(login|register)\/?$/.test(pathname || "");
+  useLiveConnection("/student/live", !isPublicPage);
+
+  // Name, fee alert, ... in the sidebar and header. A blocked account is signed out by this request.
+  useLiveRefresh(["students", "fees", "attendance", "access"], async () => {
+    try {
+      const res = await fetchApi("/student/dashboard");
+      if (!res.ok) return;
+      const data = await res.json();
+      localStorage.setItem("lms_student_info", JSON.stringify(data));
+      window.dispatchEvent(new Event("student_profile_updated"));
+    } catch (e) {}
+  });
 
   useEffect(() => {
     // Skip auth check if on public pages (login or register)
@@ -106,6 +122,7 @@ export default function StudentLayout({ children }) {
     : "ST";
 
   return (
+    <NotificationProvider>
     <div
       className={`min-h-screen max-md:fixed max-md:inset-0 max-md:min-h-0 max-md:overflow-hidden text-white flex flex-col md:flex-row font-sans selection:bg-[#c71e22] selection:text-white relative overflow-x-hidden bg-transparent`}
     >
@@ -119,6 +136,8 @@ export default function StudentLayout({ children }) {
             <img src="/logo-white@2x.png" alt="Jains Computer" className="h-7 w-auto object-contain" />
           </Link>
 
+          <div className="flex items-center gap-3">
+          <NotificationBell />
           <Link
             href="/student/profile/"
             className={`avatar ${mounted && studentName ? "" : "animate-pulse !bg-white/10"}`}
@@ -128,6 +147,7 @@ export default function StudentLayout({ children }) {
           >
             {mounted && studentName ? initials : null}
           </Link>
+          </div>
         </header>
       )}
 
@@ -151,5 +171,6 @@ export default function StudentLayout({ children }) {
 
       <SessionConflictModal />
     </div>
+    </NotificationProvider>
   );
 }

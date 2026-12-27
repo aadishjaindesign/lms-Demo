@@ -2,6 +2,7 @@
 import { useState, useEffect } from "react";
 import Link from "next/link";
 import { fetchApi } from "@/lib/api";
+import { useLiveRefresh } from "@/lib/live";
 
 export default function AdminStudentsPage() {
   const [students, setStudents] = useState([]);
@@ -15,8 +16,9 @@ export default function AdminStudentsPage() {
   const [selectedStudent, setSelectedStudent] = useState(null);
   const [newCredentials, setNewCredentials] = useState(null);
 
-  const fetchStudents = async () => {
-    setLoading(true);
+  // silent: background refresh, keeps the current list on screen
+  const fetchStudents = async ({ silent = false } = {}) => {
+    if (!silent) setLoading(true);
     try {
       const res = await fetchApi("/students");
       if (!res.ok) throw new Error("Failed to fetch students");
@@ -24,7 +26,7 @@ export default function AdminStudentsPage() {
       setStudents(Array.isArray(data) ? data : []);
     } catch (error) {
       console.error("Failed to fetch students", error);
-      setStudents([]);
+      if (!silent) setStudents([]);
     } finally {
       setLoading(false);
     }
@@ -33,6 +35,7 @@ export default function AdminStudentsPage() {
   useEffect(() => {
     fetchStudents();
   }, []);
+  useLiveRefresh(["students", "courses", "access"], () => fetchStudents({ silent: true }));
 
   const handleToggleStatus = async (id, currentStatus) => {
     const newStatus = currentStatus === "active" ? "blocked" : "active";
@@ -43,7 +46,7 @@ export default function AdminStudentsPage() {
         body: JSON.stringify({ status: newStatus }),
       });
       if (res.ok) {
-        fetchStudents();
+        fetchStudents({ silent: true });
       }
     } catch (error) {
       console.error("Failed to toggle status", error);
@@ -57,7 +60,7 @@ export default function AdminStudentsPage() {
         method: "DELETE",
       });
       if (res.ok) {
-        fetchStudents();
+        fetchStudents({ silent: true });
       }
     } catch (error) {
       console.error("Failed to delete student", error);
@@ -68,7 +71,7 @@ export default function AdminStudentsPage() {
     setIsAddModalOpen(false);
     setNewCredentials(credentials);
     setIsCredsModalOpen(true);
-    fetchStudents();
+    fetchStudents({ silent: true });
   };
 
   const getInitial = (name) => name ? name.charAt(0).toUpperCase() : '?';

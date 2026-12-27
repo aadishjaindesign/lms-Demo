@@ -1,10 +1,12 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState, useEffect, useCallback } from "react";
 import Link from "next/link";
 import { motion } from "framer-motion";
 import gsap from "gsap";
 import { fetchApi } from "@/lib/api";
+import { useLiveRefresh } from "@/lib/live";
+import { disablePush } from "@/lib/push";
 import { computeMonthAttendance } from "@/lib/attendanceStats";
 import {
   useIsoLayoutEffect,
@@ -42,6 +44,7 @@ const cardVariants = {
 export default function ProfilePage() {
   const handleLogout = async () => {
     try {
+      await disablePush();
       localStorage.removeItem("token");
       localStorage.removeItem("lms_student_info");
       clearStudentCache();
@@ -85,35 +88,37 @@ export default function ProfilePage() {
     }
   }, []);
 
-  useEffect(() => {
-    const fetchProfile = async () => {
-      try {
-        const [res, attRes] = await Promise.allSettled([
-          fetchApi("/student/dashboard"),
-          fetchApi("/student/attendance"),
-        ]);
-        if (res.status === "fulfilled" && res.value.ok) {
-          const profileData = await res.value.json();
-          setData(profileData);
-        }
-        if (attRes.status === "fulfilled" && attRes.value.ok) {
-          const attJson = await attRes.value.json();
-          writeStudentCache("attendance", attJson);
-          setAttendanceStats(
-            computeMonthAttendance(
-              attJson.records,
-              Boolean(attJson.isCheckedInToday || attJson.todayRecord?.checkIn)
-            )
-          );
-        }
-      } catch (err) {
-        console.error(err);
-      } finally {
-        setLoading(false);
+  const fetchProfile = useCallback(async () => {
+    try {
+      const [res, attRes] = await Promise.allSettled([
+        fetchApi("/student/dashboard"),
+        fetchApi("/student/attendance"),
+      ]);
+      if (res.status === "fulfilled" && res.value.ok) {
+        const profileData = await res.value.json();
+        setData(profileData);
       }
-    };
-    fetchProfile();
+      if (attRes.status === "fulfilled" && attRes.value.ok) {
+        const attJson = await attRes.value.json();
+        writeStudentCache("attendance", attJson);
+        setAttendanceStats(
+          computeMonthAttendance(
+            attJson.records,
+            Boolean(attJson.isCheckedInToday || attJson.todayRecord?.checkIn)
+          )
+        );
+      }
+    } catch (err) {
+      console.error(err);
+    } finally {
+      setLoading(false);
+    }
   }, []);
+
+  useEffect(() => {
+    fetchProfile();
+  }, [fetchProfile]);
+  useLiveRefresh(["students", "attendance", "fees", "access"], fetchProfile);
 
   if (loading) {
     return (

@@ -2,6 +2,7 @@ import Attendance from '../models/Attendance.js';
 import Student from '../models/Student.js';
 import { getCache, setCache, deleteUserCache } from '../services/redisCacheService.js';
 import { checkGeofence, getGeofence } from '../services/geofenceService.js';
+import { notifyAttendanceMarked } from '../services/notificationService.js';
 import { istDateKey, istDayRange, formatIstTime12 } from '../utils/istDate.js';
 
 /**
@@ -416,6 +417,7 @@ export const markAttendance = async (req, res) => {
       date: { $gte: startOfDay, $lte: endOfDay },
     });
 
+    const previousStatus = record?.status;
     if (record) {
       record.status = status;
       if (topicCovered !== undefined) record.topicCovered = topicCovered;
@@ -432,6 +434,8 @@ export const markAttendance = async (req, res) => {
         punchType: 'admin',
       });
     }
+    await deleteUserCache(studentId);
+    if (status !== previousStatus) await notifyAttendanceMarked(studentId, startOfDay, status);
 
     return res.status(200).json({ success: true, record });
   } catch (error) {

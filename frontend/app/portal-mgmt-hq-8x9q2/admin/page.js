@@ -2,6 +2,7 @@
 import { useState, useEffect } from "react";
 import Link from "next/link";
 import { fetchApi, resolveCourseThumbnail } from "@/lib/api";
+import { useLiveRefresh } from "@/lib/live";
 
 export default function AdminDashboardPage() {
   const [stats, setStats] = useState(null);
@@ -10,8 +11,9 @@ export default function AdminDashboardPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
 
-  const fetchData = async () => {
-    setLoading(true);
+  // silent: background refresh, keeps the current data on screen
+  const fetchData = async ({ silent = false } = {}) => {
+    if (!silent) setLoading(true);
     setError(null);
     try {
       const [statsRes, studentsRes, coursesRes] = await Promise.all([
@@ -39,7 +41,7 @@ export default function AdminDashboardPage() {
         setCourses(Array.isArray(coursesData) ? coursesData : []);
       }
     } catch (err) {
-      setError(err.message);
+      if (!silent) setError(err.message);
     } finally {
       setLoading(false);
     }
@@ -48,6 +50,7 @@ export default function AdminDashboardPage() {
   useEffect(() => {
     fetchData();
   }, []);
+  useLiveRefresh(["students", "courses", "videos", "access"], () => fetchData({ silent: true }));
 
   if (loading) {
     return (
@@ -67,7 +70,7 @@ export default function AdminDashboardPage() {
         <h2 className="text-lg font-bold text-white mb-1">Failed to load Dashboard</h2>
         <p className="text-gray-400 mb-6 max-w-md break-words text-sm">{error}</p>
         <button 
-          onClick={fetchData}
+          onClick={() => fetchData()}
           className="bg-gradient-to-r from-[#D71D3A] to-[#BA142D] text-white px-6 py-2.5 rounded-xl font-semibold shadow-lg shadow-red-950/50 hover:brightness-110 transition-all text-sm"
         >
           Retry Connection

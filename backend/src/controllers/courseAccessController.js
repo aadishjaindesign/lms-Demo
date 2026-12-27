@@ -3,6 +3,7 @@ import Course from '../models/Course.js';
 import Student from '../models/Student.js';
 import Attendance from '../models/Attendance.js';
 import { invalidateCourseAccessCache } from '../services/courseAccessService.js';
+import { notifyCourseAccess } from '../services/notificationService.js';
 import { endOfIstDay } from '../utils/istDate.js';
 
 export const getStudentCourseAccess = async (req, res) => {
@@ -53,6 +54,7 @@ export const assignCourse = async (req, res) => {
     }
 
     invalidateCourseAccessCache(studentId, courseId);
+    await notifyCourseAccess('assigned', studentId, courseId, newAccess);
 
     res.status(201).json(newAccess);
   } catch (error) {
@@ -75,7 +77,9 @@ export const editCourseAccess = async (req, res) => {
     const access = await CourseAccess.findOne({ _id: accessId, studentId });
     if (!access) return res.status(404).json({ error: 'Access record not found' });
 
-    if (courseId && courseId !== access.courseId.toString()) {
+    const previousCourseId = access.courseId.toString();
+    const courseChanged = courseId && courseId !== previousCourseId;
+    if (courseChanged) {
       const duplicate = await CourseAccess.findOne({ studentId, courseId });
       if (duplicate) {
         return res.status(400).json({ error: 'Student already has access to the selected course' });
@@ -85,9 +89,26 @@ export const editCourseAccess = async (req, res) => {
 
     access.startDate = startDate;
     access.expiryDate = expiryDate;
+    const datesChanged = access.isModified('startDate') || access.isModified('expiryDate');
     await access.save();
 
+    if (courseChanged) {
+      // Keep the student's assignedCourses (used for the admin list count) in step with the swap
+      await Student.updateOne({ _id: studentId }, { $pull: { assignedCourses: previousCourseId } });
+      await Student.updateOne({ _id: studentId }, { $addToSet: { assignedCourses: String(courseId) } });
+      invalidateCourseAccessCache(studentId, previousCourseId);
+    }
+
     invalidateCourseAccessCache(studentId, access.courseId);
+
+    if (access.status === 'active') {
+      if (courseChanged) {
+        await notifyCourseAccess('removed', studentId, previousCourseId);
+        await notifyCourseAccess('assigned', studentId, access.courseId, access);
+      } else if (datesChanged) {
+        await notifyCourseAccess('updated', studentId, access.courseId, access);
+      }
+    }
 
     res.status(200).json(access);
   } catch (error) {
@@ -105,6 +126,7 @@ export const revokeCourseAccess = async (req, res) => {
     );
     if (!access) return res.status(404).json({ error: 'Access record not found' });
     invalidateCourseAccessCache(studentId, access.courseId);
+    await notifyCourseAccess('removed', studentId, access.courseId);
     res.status(200).json(access);
   } catch (error) {
     res.status(500).json({ error: 'Failed to revoke course access' });
@@ -134,6 +156,7 @@ export const restoreCourseAccess = async (req, res) => {
     await access.save();
 
     invalidateCourseAccessCache(studentId, access.courseId);
+    await notifyCourseAccess('restored', studentId, access.courseId);
 
     res.status(200).json(access);
   } catch (error) {
@@ -158,6 +181,7 @@ export const deleteCourseAccess = async (req, res) => {
       );
       await student.save();
     }
+    if (access.status === 'active') await notifyCourseAccess('removed', studentId, access.courseId);
 
     res.status(200).json({ success: true, message: 'Course access deleted successfully' });
   } catch (error) {
@@ -203,6 +227,7 @@ export const bulkAssignCourse = async (req, res) => {
         Student.updateMany({ _id: { $in: toAssign } }, { $addToSet: { assignedCourses: courseId.toString() } }),
       ]);
       toAssign.forEach((studentId) => invalidateCourseAccessCache(studentId, courseId));
+      await notifyCourseAccess('assigned', toAssign, courseId, { startDate, expiryDate });
     }
 
     res.status(201).json({
@@ -287,6 +312,7 @@ export const removeStudentFromCourse = async (req, res) => {
       return res.status(404).json({ error: 'Student is not assigned to this course' });
     }
     invalidateCourseAccessCache(studentId, courseId);
+    await notifyCourseAccess('removed', studentId, courseId);
     res.status(200).json({ success: true, message: 'Student removed from course' });
   } catch (error) {
     res.status(500).json({ error: 'Failed to remove student from course' });

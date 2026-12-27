@@ -4,6 +4,7 @@ import { useState, useEffect, useRef, Suspense } from "react";
 import Link from "next/link";
 import { useSearchParams, useRouter } from "next/navigation";
 import { fetchApi, API_URL } from "@/lib/api";
+import { useLiveRefresh } from "@/lib/live";
 import { useIsoLayoutEffect, readStudentCache, writeStudentCache } from "@/lib/studentCache";
 import dynamic from "next/dynamic";
 
@@ -20,6 +21,7 @@ function StudentCourseDetailsContent() {
   const [dashboardData, setDashboardData] = useState(null);
   const [videos, setVideos] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [reloadCount, setReloadCount] = useState(0);
   const [error, setError] = useState("");
   const [playingVideo, setPlayingVideo] = useState(null);
   const [playbackUrl, setPlaybackUrl] = useState("");
@@ -138,6 +140,9 @@ function StudentCourseDetailsContent() {
       setUrlLoading(false);
     }
   };
+
+  // New/removed videos and access changes: load again in the background (playback continues)
+  useLiveRefresh(["videos", "courses", "access"], () => setReloadCount((n) => n + 1));
 
   // Layout effect: the cached course is painted before the first frame (no spinner on revisit);
   // the network fetch below then refreshes it in the background.
@@ -288,25 +293,7 @@ function StudentCourseDetailsContent() {
       isMounted = false;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [courseId]);
-
-  // Poll for any background processing videos
-  useEffect(() => {
-    const hasProcessing = videos.some((v) => v.processingStatus === "processing");
-    if (!hasProcessing) return;
-
-    const intervalId = setInterval(async () => {
-      try {
-        const videoRes = await fetchApi(`/student/courses/${courseId}/videos`);
-        if (videoRes.ok) {
-          const videoData = await videoRes.json();
-          setVideos(videoData);
-        }
-      } catch (err) {}
-    }, 5000);
-
-    return () => clearInterval(intervalId);
-  }, [videos, courseId]);
+  }, [courseId, reloadCount]);
 
   if (loading) {
     return (

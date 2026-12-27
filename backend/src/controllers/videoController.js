@@ -7,6 +7,7 @@ import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
 import crypto from "crypto";
 import { hasCourseAccess } from "../services/courseAccessService.js";
 import { videoQueue } from "../config/queue.js";
+import { notifyVideoReady } from "../services/notificationService.js";
 
 // Generate upload signature for direct Cloudinary chunked upload
 export const generateSignature = async (req, res) => {
@@ -80,6 +81,7 @@ export const uploadVideo = async (req, res) => {
     });
 
     await video.save();
+    await notifyVideoReady(video); // Cloudinary videos are playable right away
 
     res.status(201).json(video);
   } catch (error) {

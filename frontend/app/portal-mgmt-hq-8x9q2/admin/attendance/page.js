@@ -1,9 +1,11 @@
 "use client";
 
-import { useState, useEffect, useCallback, useMemo } from "react";
+import { useState, useEffect, useCallback, useMemo, useRef } from "react";
 import jsPDF from "jspdf";
 import autoTable from "jspdf-autotable";
 import { fetchApi } from "@/lib/api";
+import { useLiveRefresh } from "@/lib/live";
+import LiveBadge from "@/components/LiveBadge";
 import AttendanceGeofenceSettings from "@/components/AttendanceGeofenceSettings";
 import { istDateKey } from "@/lib/attendanceStats";
 
@@ -25,8 +27,11 @@ export default function AdminAttendancePage() {
     setTimeout(() => setNotification({ type: "", message: "" }), 4000);
   };
 
-  const fetchAttendance = useCallback(async () => {
-    setLoading(true);
+  const requestRef = useRef(0);
+  // silent: background refresh, keeps the current table on screen
+  const fetchAttendance = useCallback(async ({ silent = false } = {}) => {
+    const request = ++requestRef.current;
+    if (!silent) setLoading(true);
     try {
       const params = new URLSearchParams();
       if (selectedDate) params.append("date", selectedDate);
@@ -36,12 +41,12 @@ export default function AdminAttendancePage() {
       const res = await fetchApi(`/admin/attendance?${params.toString()}`);
       if (!res.ok) throw new Error("Failed to load attendance records");
       const json = await res.json();
-      setData(json);
+      if (request === requestRef.current) setData(json); // ignore answers for an older date/search
     } catch (err) {
       console.error("Attendance fetch error:", err);
-      showNotice("error", err.message || "Failed to load attendance");
+      if (!silent) showNotice("error", err.message || "Failed to load attendance");
     } finally {
-      setLoading(false);
+      if (request === requestRef.current) setLoading(false);
     }
   }, [selectedDate, search, batch]);
 
@@ -51,6 +56,7 @@ export default function AdminAttendancePage() {
     }, 250);
     return () => clearTimeout(timer);
   }, [fetchAttendance]);
+  useLiveRefresh(["attendance", "students"], () => fetchAttendance({ silent: true }));
 
   // Handle Quick Manual Status Override by Admin
   const handleOverrideStatus = async (studentId, newStatus) => {
@@ -74,7 +80,7 @@ export default function AdminAttendancePage() {
       }
 
       showNotice("success", `Attendance recorded as ${newStatus.toUpperCase()}`);
-      await fetchAttendance();
+      await fetchAttendance({ silent: true });
     } catch (err) {
       showNotice("error", err.message);
     } finally {
@@ -379,12 +385,7 @@ export default function AdminAttendancePage() {
             <option value="Batch C" className="bg-[#1C1818] text-white">Batch C (Evening 4 PM)</option>
           </select>
 
-          <button
-            onClick={fetchAttendance}
-            className="px-4 py-2 bg-white/10 hover:bg-white/15 text-white text-xs font-bold rounded-[8px] transition-all border border-white/10 flex items-center gap-1.5"
-          >
-            <span>🔄 Refresh</span>
-          </button>
+          <LiveBadge />
         </div>
       </div>
 

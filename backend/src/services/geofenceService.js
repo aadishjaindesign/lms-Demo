@@ -22,6 +22,10 @@ export const getGeofence = async ({ fresh = false } = {}) => {
   return cached;
 };
 
+export const clearGeofenceCache = () => {
+  cached = null;
+};
+
 export const saveGeofence = async ({ enabled, latitude, longitude, radiusMeters }, adminId) => {
   const doc = await AttendanceGeofence.findOneAndUpdate(
     { key: "default" },

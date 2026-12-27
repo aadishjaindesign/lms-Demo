@@ -4,6 +4,7 @@ import Image from 'next/image';
 import { usePathname, useRouter } from 'next/navigation';
 import { fetchApi } from '@/lib/api';
 import { useState } from 'react';
+import { useLiveConnection } from '@/lib/live';
 import SessionConflictModal from '@/components/SessionConflictModal';
 
 const ADMIN_BASE = '/portal-mgmt-hq-8x9q2/admin';
@@ -13,7 +14,10 @@ export default function AdminLayout({ children }) {
   const router = useRouter();
   const [isSidebarOpen, setIsSidebarOpen] = useState(false);
 
-  if (pathname === `${ADMIN_BASE}/login` || pathname === `${ADMIN_BASE}/login/`) {
+  const isLoginPage = pathname === `${ADMIN_BASE}/login` || pathname === `${ADMIN_BASE}/login/`;
+  useLiveConnection('/admin/live', !isLoginPage);
+
+  if (isLoginPage) {
     return <>{children}</>;
   }
 

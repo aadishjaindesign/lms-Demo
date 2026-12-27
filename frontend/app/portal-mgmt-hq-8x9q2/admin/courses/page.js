@@ -2,6 +2,7 @@
 import { useState, useEffect } from "react";
 import Link from "next/link";
 import { fetchApi, resolveCourseThumbnail } from "@/lib/api";
+import { useLiveRefresh } from "@/lib/live";
 
 export default function AdminCoursesPage() {
   const [courses, setCourses] = useState([]);
@@ -13,16 +14,19 @@ export default function AdminCoursesPage() {
   const [isEditModalOpen, setIsEditModalOpen] = useState(false);
   const [selectedCourse, setSelectedCourse] = useState(null);
 
-  const fetchCourses = async () => {
-    setLoading(true);
-    setError("");
+  // silent: background refresh, keeps the current list on screen
+  const fetchCourses = async ({ silent = false } = {}) => {
+    if (!silent) {
+      setLoading(true);
+      setError("");
+    }
     try {
       const res = await fetchApi("/courses");
       if (!res.ok) throw new Error("Failed to fetch courses");
       const data = await res.json();
       setCourses(data);
     } catch (err) {
-      setError(err.message);
+      if (!silent) setError(err.message);
     } finally {
       setLoading(false);
     }
@@ -31,6 +35,7 @@ export default function AdminCoursesPage() {
   useEffect(() => {
     fetchCourses();
   }, []);
+  useLiveRefresh(["courses", "videos"], () => fetchCourses({ silent: true }));
 
   const handleToggleStatus = async (id, currentStatus) => {
     const newStatus = currentStatus === "active" ? "inactive" : "active";

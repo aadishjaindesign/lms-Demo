@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { fetchApi } from "@/lib/api";
+import { useLiveRefresh } from "@/lib/live";
 import { getCurrentLocation } from "@/lib/geolocation";
 
 const inputCls =
@@ -19,27 +20,30 @@ export default function AttendanceGeofenceSettings({ onNotice }) {
 
   const notify = (type, msg) => onNotice?.(type, msg);
 
-  useEffect(() => {
-    (async () => {
-      try {
-        const res = await fetchApi("/admin/attendance/geofence");
-        if (res.ok) {
-          const data = await res.json();
-          setSaved(data);
-          setForm({
-            enabled: Boolean(data.enabled),
-            latitude: data.latitude ?? "",
-            longitude: data.longitude ?? "",
-            radiusMeters: data.radiusMeters ?? 100,
-          });
-        }
-      } catch (e) {
-        console.error("Geofence load error:", e);
-      } finally {
-        setLoading(false);
+  const load = async () => {
+    try {
+      const res = await fetchApi("/admin/attendance/geofence");
+      if (res.ok) {
+        const data = await res.json();
+        setSaved(data);
+        if (open) return; // being edited: don't overwrite what the admin is typing
+        setForm({
+          enabled: Boolean(data.enabled),
+          latitude: data.latitude ?? "",
+          longitude: data.longitude ?? "",
+          radiusMeters: data.radiusMeters ?? 100,
+        });
       }
-    })();
+    } catch (e) {
+      console.error("Geofence load error:", e);
+    } finally {
+      setLoading(false);
+    }
+  };
+  useEffect(() => {
+    load();
   }, []);
+  useLiveRefresh(["geofence"], load);
 
   const update = (key, value) => setForm((f) => ({ ...f, [key]: value }));
 

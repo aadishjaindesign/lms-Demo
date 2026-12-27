@@ -3,6 +3,7 @@ import { useState, useEffect, useRef } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { fetchApi, API_URL } from "@/lib/api";
+import { useLiveRefresh } from "@/lib/live";
 import { istDateKey, addYearsToDateKey } from "@/lib/istDate";
 import dynamic from "next/dynamic";
 import { Suspense } from "react";
@@ -55,9 +56,12 @@ function CourseDetailsContent() {
     }
   };
 
-  const fetchCourseData = async () => {
-    setLoading(true);
-    setError("");
+  // silent: background refresh. Must not show the loading screen, which would close a running upload.
+  const fetchCourseData = async ({ silent = false } = {}) => {
+    if (!silent) {
+      setLoading(true);
+      setError("");
+    }
     try {
       const courseRes = await fetchApi(`/courses/${id}`);
       if (!courseRes.ok) throw new Error("Failed to fetch course details");
@@ -70,7 +74,7 @@ function CourseDetailsContent() {
         setVideos(videoData);
       }
     } catch (err) {
-      setError(err.message);
+      if (!silent) setError(err.message);
     } finally {
       setLoading(false);
     }
@@ -79,6 +83,7 @@ function CourseDetailsContent() {
   useEffect(() => {
     fetchCourseData();
   }, [id]);
+  useLiveRefresh(["videos", "courses"], () => fetchCourseData({ silent: true }));
 
   // Sync playingVideo if videos array updates in the background
   useEffect(() => {
@@ -92,26 +97,6 @@ function CourseDetailsContent() {
       }
     }
   }, [videos, playingVideo, id]);
-
-  // Poll for processing videos every 5 seconds
-  useEffect(() => {
-    const hasProcessing = videos.some((v) => v.processingStatus === 'processing');
-    if (!hasProcessing) return;
-
-    const intervalId = setInterval(async () => {
-      try {
-        const videoRes = await fetchApi(`/courses/${id}/videos`);
-        if (videoRes.ok) {
-          const videoData = await videoRes.json();
-          setVideos(videoData);
-        }
-      } catch (err) {
-        // silently ignore polling errors
-      }
-    }, 5000);
-
-    return () => clearInterval(intervalId);
-  }, [videos, id]);
 
   const handleDeleteVideo = async (videoId) => {
     if (!confirm("Are you sure you want to delete this video?")) return;
@@ -870,25 +855,27 @@ function AssignStudentsModal({ courseId, courseName, onClose, onSuccess }) {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
 
-  useEffect(() => {
-    (async () => {
-      try {
-        const [sRes, aRes] = await Promise.all([
-          fetchApi("/students"),
-          fetchApi(`/students/course-access-ids/${courseId}`),
-        ]);
-        if (sRes.ok) {
-          const data = await sRes.json();
-          setStudents(Array.isArray(data) ? data : []);
-        }
-        if (aRes.ok) setAlreadyIds(new Set((await aRes.json()).studentIds || []));
-      } catch (e) {
-        setError("Failed to load students");
-      } finally {
-        setLoading(false);
+  const loadStudents = async () => {
+    try {
+      const [sRes, aRes] = await Promise.all([
+        fetchApi("/students"),
+        fetchApi(`/students/course-access-ids/${courseId}`),
+      ]);
+      if (sRes.ok) {
+        const data = await sRes.json();
+        setStudents(Array.isArray(data) ? data : []);
       }
-    })();
+      if (aRes.ok) setAlreadyIds(new Set((await aRes.json()).studentIds || []));
+    } catch (e) {
+      setError("Failed to load students");
+    } finally {
+      setLoading(false);
+    }
+  };
+  useEffect(() => {
+    loadStudents();
   }, [courseId]);
+  useLiveRefresh(["students", "access"], loadStudents);
 
   const q = search.trim().toLowerCase();
   const filtered = students.filter(
@@ -1015,25 +1002,34 @@ function CourseAttendancePanel({ courseId }) {
   const [error, setError] = useState("");
   const [tab, setTab] = useState("notMarked");
 
+  const [reloadCount, setReloadCount] = useState(0);
+  const shownRef = useRef(""); // the course + date on screen
+  useLiveRefresh(["attendance", "access", "students"], () => setReloadCount((n) => n + 1));
+
   useEffect(() => {
     if (!courseId) return;
     let cancelled = false;
+    const wanted = `${courseId}:${date}`;
+    const silent = shownRef.current === wanted; // background refresh of what is already shown
     (async () => {
-      setLoading(true);
-      setError("");
+      if (!silent) setLoading(true);
       try {
         const res = await fetchApi(`/students/course-attendance/${courseId}?date=${date}`);
         const body = await res.json().catch(() => ({}));
         if (!res.ok) throw new Error(body.error || body.message || `Failed to load attendance (HTTP ${res.status})`);
-        if (!cancelled) setData(body);
+        if (!cancelled) {
+          setData(body);
+          setError("");
+          shownRef.current = wanted;
+        }
       } catch (e) {
-        if (!cancelled) { setError(e.message); setData(null); }
+        if (!cancelled && !silent) { setError(e.message); setData(null); }
       } finally {
         if (!cancelled) setLoading(false);
       }
     })();
     return () => { cancelled = true; };
-  }, [courseId, date]);
+  }, [courseId, date, reloadCount]);
 
   const total = data?.total || 0;
   const markedCount = data?.markedCount || 0;
@@ -1147,19 +1143,21 @@ function CourseStudentsModal({ courseId, courseName, onClose }) {
     }
   };
 
+  const loadRoster = async () => {
+    try {
+      const res = await fetchApi(`/students/course-students/${courseId}`);
+      if (!res.ok) throw new Error("Failed to load students");
+      setList(await res.json());
+    } catch (e) {
+      setError(e.message);
+    } finally {
+      setLoading(false);
+    }
+  };
   useEffect(() => {
-    (async () => {
-      try {
-        const res = await fetchApi(`/students/course-students/${courseId}`);
-        if (!res.ok) throw new Error("Failed to load students");
-        setList(await res.json());
-      } catch (e) {
-        setError(e.message);
-      } finally {
-        setLoading(false);
-      }
-    })();
+    loadRoster();
   }, [courseId]);
+  useLiveRefresh(["students", "access"], loadRoster);
 
   const q = search.trim().toLowerCase();
   const filtered = list.filter((s) => !q || [s.name, s.phone, s.studentId].some((v) => String(v || "").toLowerCase().includes(q)));

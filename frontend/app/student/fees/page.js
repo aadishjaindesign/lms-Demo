@@ -1,9 +1,10 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState, useEffect, useCallback } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import gsap from "gsap";
 import { fetchApi } from "@/lib/api";
+import { useLiveRefresh } from "@/lib/live";
 import { useIsoLayoutEffect, readStudentCache, writeStudentCache } from "@/lib/studentCache";
 import DuesAlertBanner from "@/components/DuesAlertBanner";
 import { useVideoActive } from "@/lib/useVideoActive";
@@ -59,25 +60,27 @@ export default function StudentFeesPage() {
     }
   }, []);
 
-  useEffect(() => {
+  const fetchFees = useCallback(async () => {
     const hadCache = Boolean(readStudentCache("fees"));
-    const fetchFees = async () => {
-      try {
-        const res = await fetchApi("/student/fees");
-        if (!res.ok) throw new Error("Failed to load fee details");
-        const json = await res.json();
-        setFeeRecord(json.feeRecord);
-        setError("");
-        writeStudentCache("fees", { feeRecord: json.feeRecord ?? null });
-      } catch (err) {
-        // Already showing the cached ledger: keep it instead of replacing the page with an error
-        if (!hadCache) setError(err.message);
-      } finally {
-        setLoading(false);
-      }
-    };
-    fetchFees();
+    try {
+      const res = await fetchApi("/student/fees");
+      if (!res.ok) throw new Error("Failed to load fee details");
+      const json = await res.json();
+      setFeeRecord(json.feeRecord);
+      setError("");
+      writeStudentCache("fees", { feeRecord: json.feeRecord ?? null });
+    } catch (err) {
+      // Already showing the cached ledger: keep it instead of replacing the page with an error
+      if (!hadCache) setError(err.message);
+    } finally {
+      setLoading(false);
+    }
   }, []);
+
+  useEffect(() => {
+    fetchFees();
+  }, [fetchFees]);
+  useLiveRefresh(["fees"], fetchFees);
 
   if (loading) {
     return (

@@ -6,6 +6,8 @@ import { useState, useEffect } from "react";
 import { LockIcon } from "@/components/DashboardIcons";
 import { useFreeAccessExpired } from "@/lib/useFreeAccess";
 import { fetchApi } from "@/lib/api";
+import { disablePush } from "@/lib/push";
+import { NotificationBell } from "@/components/Notifications";
 import { clearStudentCache } from "@/lib/studentCache";
 
 const FREE_ACCESS_DAYS = 60;
@@ -57,6 +59,7 @@ export default function StudentSidebar({ studentInfo }) {
 
   const handleLogout = async () => {
     try {
+      await disablePush();
       if (typeof window !== "undefined") {
         localStorage.removeItem("token");
         localStorage.removeItem("lms_student_info");
@@ -154,7 +157,7 @@ export default function StudentSidebar({ studentInfo }) {
       }}
     >
       {/* Top Brand Logo */}
-      <div className="p-6 pb-4">
+      <div className="p-6 pb-4 flex items-center justify-between gap-3">
         <Link href="/student/courses/" className="flex items-center gap-3 group">
           <img
             src="/logo-white@2x.png"
@@ -162,6 +165,7 @@ export default function StudentSidebar({ studentInfo }) {
             className="h-9 w-auto object-contain transition-transform group-hover:scale-105"
           />
         </Link>
+        <NotificationBell />
       </div>
 
       {/* Main Navigation Items (Exact Same as Phone Menu) */}

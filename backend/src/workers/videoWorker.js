@@ -10,6 +10,7 @@ import os from 'os';
 import { GetObjectCommand, PutObjectCommand } from '@aws-sdk/client-s3';
 import { r2Client } from '../config/r2.js';
 import Video from '../models/Video.js';
+import { notifyVideoReady } from '../services/notificationService.js';
 import mongoose from 'mongoose';
 import dotenv from 'dotenv';
 import { fileURLToPath } from 'url';
@@ -302,6 +303,7 @@ const processVideoJob = async (job) => {
       { new: true, upsert: false }
     );
     console.log(`[WORKER] PROCESSING_COMPLETED for video ${videoId}`);
+    await notifyVideoReady(video);
 
   } catch (error) {
     console.error(`[WORKER][ERROR] Processing failed for video ${videoId}:`, error.message);
