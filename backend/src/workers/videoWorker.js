@@ -1,5 +1,5 @@
 import { Worker } from 'bullmq';
-import { connection } from '../config/queue.js';
+import { connection, hasRedis, setLocalProcessor, videoQueue } from '../config/queue.js';
 import ffmpeg from 'fluent-ffmpeg';
 import ffmpegInstaller from '@ffmpeg-installer/ffmpeg';
 import ffprobeInstaller from '@ffprobe-installer/ffprobe';
@@ -328,22 +328,38 @@ const processVideoJob = async (job) => {
   }
 };
 
-// Create the BullMQ Worker
-const worker = new Worker('video-processing', processVideoJob, { 
-  connection,
-  concurrency: 1 // Keep concurrency 1 per worker instance to not overwhelm system
-});
+if (hasRedis) {
+  // Create the BullMQ Worker
+  const worker = new Worker('video-processing', processVideoJob, { 
+    connection,
+    concurrency: 1 // Keep concurrency 1 per worker instance to not overwhelm system
+  });
 
-worker.on('completed', (job) => {
-  console.log(`[WORKER] Job ${job.id} completed successfully!`);
-});
+  worker.on('completed', (job) => {
+    console.log(`[WORKER] Job ${job.id} completed successfully!`);
+  });
 
-worker.on('failed', (job, err) => {
-  console.error(`[WORKER] Job ${job.id} failed with error: ${err.message}`);
-});
+  worker.on('failed', (job, err) => {
+    console.error(`[WORKER] Job ${job.id} failed with error: ${err.message}`);
+  });
 
-worker.on('error', err => {
-  console.error('[WORKER ERROR] Worker hit a global error:', err);
-});
+  worker.on('error', err => {
+    console.error('[WORKER ERROR] Worker hit a global error:', err);
+  });
+} else {
+  setLocalProcessor(processVideoJob);
+}
 
 console.log('[WORKER] Video processing worker started and listening for jobs...');
+
+// The in-server queue is lost on a restart: pick up the videos that were still being processed
+export const resumeUnfinishedVideos = async () => {
+  if (hasRedis || process.env.NODE_ENV !== 'production') return;
+  try {
+    const videos = await Video.find({ processingStatus: 'processing', storageProvider: 'r2' }).select('_id').lean();
+    for (const v of videos) await videoQueue.add('process-video', { videoId: v._id.toString() });
+    if (videos.length > 0) console.log(`[WORKER] Resuming ${videos.length} unfinished video(s)`);
+  } catch (err) {
+    console.error('[WORKER][ERROR] Could not resume videos:', err.message);
+  }
+};

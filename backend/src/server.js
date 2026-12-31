@@ -20,7 +20,7 @@ import { startKeepAlive } from './services/keepAliveService.js';
 import { testErpBridgeConnection } from './services/erp/httpAdapter.js';
 
 // Auto-start background workers
-import './workers/videoWorker.js';
+import { resumeUnfinishedVideos } from './workers/videoWorker.js';
 
 dotenv.config({ quiet: true });
 
@@ -112,6 +112,8 @@ const startServer = async () => {
   // Start the video cleanup scheduler
   startVideoCleanupScheduler();
   
+  resumeUnfinishedVideos();
+
   // Push every database change to the open pages
   startLiveUpdates();
 

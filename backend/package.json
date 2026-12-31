@@ -2,9 +2,10 @@
   "name": "backend",
   "version": "1.0.0",
   "description": "",
-  "main": "index.js",
+  "main": "src/server.js",
   "type": "module",
   "scripts": {
+    "build": "echo 'No build step needed'",
     "start": "node src/server.js",
     "dev": "node src/server.js",
     "test": "vitest run",
@@ -32,12 +33,15 @@
     "mongoose": "^9.9.4",
     "multer": "^2.3.0",
     "multer-storage-cloudinary": "^4.0.0",
-    "puppeteer": "^25.10.0",
     "web-push": "^4.0.0"
   },
   "devDependencies": {
     "mongodb-memory-server": "^11.2.0",
+    "puppeteer": "^25.10.0",
     "supertest": "^7.2.2",
     "vitest": "^4.1.11"
+  },
+  "engines": {
+    "node": ">=22"
   }
 }
