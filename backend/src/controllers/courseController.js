@@ -1,5 +1,5 @@
 import Course from '../models/Course.js';
-import Video from '../models/Video.js';
+import Video, { UPLOADED } from '../models/Video.js';
 import CourseAccess from '../models/CourseAccess.js';
 import Student from '../models/Student.js';
 import { r2Client } from '../config/r2.js';
@@ -19,7 +19,7 @@ export const getCourses = async (req, res) => {
     // document into memory just to count them. Video counts use the courseId index.
     const [courses, videoCounts] = await Promise.all([
       Course.find(matchQuery).sort({ createdAt: -1 }).lean(),
-      Video.aggregate([{ $group: { _id: '$courseId', count: { $sum: 1 } } }]),
+      Video.aggregate([{ $match: UPLOADED }, { $group: { _id: '$courseId', count: { $sum: 1 } } }]),
     ]);
 
     const countByCourse = new Map(videoCounts.map((v) => [String(v._id), v.count]));

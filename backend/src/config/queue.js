@@ -32,11 +32,14 @@ connection?.on('connect', () => {
 });
 
 let processJob = null; // set by workers/videoWorker.js
+export const localVideoIds = new Set(); // waiting or being processed in this server
 const localQueue = fastq.promise(async (job) => {
   try {
     await processJob(job);
   } catch (err) {
     console.error(`[QUEUE] ${job.name} failed: ${err.message}`);
+  } finally {
+    localVideoIds.delete(job.data.videoId);
   }
 }, 1);
 
@@ -49,6 +52,8 @@ export const videoQueue = hasRedis
   : {
       // Returns at once, like BullMQ: the upload request must not wait for the encoding
       add: async (name, data) => {
+        if (localVideoIds.has(data.videoId)) return; // already on it
+        localVideoIds.add(data.videoId);
         localQueue.push({ name, data });
       },
     };

@@ -1,4 +1,5 @@
-let apiUrl = process.env.NEXT_PUBLIC_API_URL || 'https://lmsoffline.jainscomputer.com/api';
+const LIVE_API_URL = 'https://studentoffline.jainscomputer.com/api';
+let apiUrl = process.env.NEXT_PUBLIC_API_URL || LIVE_API_URL;
 
 if (typeof window !== 'undefined') {
   const host = window.location.hostname;
@@ -10,7 +11,7 @@ if (typeof window !== 'undefined') {
     apiUrl = `http://${host}:5000/api`;
   } else if (!isLocalhost && (apiUrl.includes('localhost') || apiUrl.includes('127.0.0.1'))) {
     // Force the production backend URL if the app is hosted live but the env variable was baked as localhost
-    apiUrl = 'https://lmsoffline.jainscomputer.com/api';
+    apiUrl = LIVE_API_URL;
   }
 }
 

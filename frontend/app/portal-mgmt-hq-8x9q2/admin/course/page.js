@@ -463,94 +463,117 @@ function UploadVideoModal({ courseId, onClose, onSuccess }) {
     if (token) headers["Authorization"] = `Bearer ${token}`;
 
     let someCompleted = false;
+    let someUnfinished = false;
 
     for (let i = 0; i < queueRef.current.length; i++) {
       if (isCancelled.current) break;
       
       const item = queueRef.current[i];
-      if (item.status !== "WAITING") continue;
+      // Failed and cancelled ones are tried again when the admin presses Start Upload
+      if (item.status === "COMPLETED") continue;
       
-      updateQueueItem(item.id, { status: "UPLOADING", error: "" });
+      updateQueueItem(item.id, { status: "UPLOADING", error: "", progress: 0, uploadedBytes: 0, speed: 0, timeRemaining: null });
+      let upload = item.upload || null; // file already in the storage, only the last step is missing
+      let createdVideoId = null;
       
       try {
-        const initRes = await fetch(`${baseApiHost}/api/videos/presigned-url`, {
-          method: "POST",
-          headers,
-          credentials: "include",
-          body: JSON.stringify({
-            courseId,
-            fileName: item.file.name,
-            fileType: item.file.type || "video/mp4",
-            title: item.title.trim() || item.file.name,
-            size: item.file.size
-          }),
-          signal: abortControllerRef.current.signal
-        });
-        if (!initRes.ok) throw new Error("Failed to get upload URL");
+        if (!upload) {
+          const initRes = await fetch(`${baseApiHost}/api/videos/presigned-url`, {
+            method: "POST",
+            headers,
+            credentials: "include",
+            body: JSON.stringify({
+              courseId,
+              fileName: item.file.name,
+              fileType: item.file.type || "video/mp4",
+              title: item.title.trim() || item.file.name,
+              size: item.file.size
+            }),
+            signal: abortControllerRef.current.signal
+          });
+          if (!initRes.ok) {
+            const errorData = await initRes.json().catch(() => ({}));
+            throw new Error(errorData.error || "Failed to get upload URL");
+          }
         
-        const { uploadUrl, objectKey, videoId } = await initRes.json();
+          const { uploadUrl, objectKey, videoId } = await initRes.json();
+          createdVideoId = videoId;
         
-        if (isCancelled.current) throw new Error("Upload cancelled");
+          if (isCancelled.current) throw new Error("Upload cancelled");
         
-        let lastUpdateTime = 0;
-        let lastLoaded = 0;
+          let lastUpdateTime = 0;
+          let lastLoaded = 0;
+          let maxLoaded = 0;
+          let restarted = false;
         
-        await new Promise((resolve, reject) => {
-          const xhr = new XMLHttpRequest();
-          activeXhrs.current.add(xhr);
-          xhr.open("PUT", uploadUrl);
-          xhr.setRequestHeader("Content-Type", item.file.type || "video/mp4");
+          await new Promise((resolve, reject) => {
+            const xhr = new XMLHttpRequest();
+            activeXhrs.current.add(xhr);
+            xhr.open("PUT", uploadUrl);
+            xhr.setRequestHeader("Content-Type", item.file.type || "video/mp4");
           
-          xhr.upload.onprogress = (event) => {
-            if (isCancelled.current) {
-              xhr.abort();
-              return;
-            }
-            if (event.lengthComputable) {
-              const now = Date.now();
-              if (now - lastUpdateTime > 250) {
-                const diffBytes = event.loaded - lastLoaded;
-                const diffTime = (now - lastUpdateTime) / 1000;
-                const speed = diffTime > 0 ? diffBytes / diffTime : 0;
-                
-                lastUpdateTime = now;
-                lastLoaded = event.loaded;
-                
-                const progress = Math.min(100, Math.round((event.loaded / event.total) * 100));
-                const remainingBytes = Math.max(0, event.total - event.loaded);
-                const etaSeconds = speed > 0 ? remainingBytes / speed : 0;
-                
-                updateQueueItem(item.id, {
-                  uploadedBytes: event.loaded,
-                  progress,
-                  speed,
-                  timeRemaining: etaSeconds
-                });
+            xhr.upload.onprogress = (event) => {
+              if (isCancelled.current) {
+                xhr.abort();
+                return;
               }
-            }
-          };
+              // The connection was dropped and the browser silently sends the whole file again, from 0,
+              // over and over. Stop there and tell the admin.
+              if (event.loaded < maxLoaded) {
+                restarted = true;
+                xhr.abort();
+                return;
+              }
+              maxLoaded = event.loaded;
+              if (event.lengthComputable) {
+                const now = Date.now();
+                if (now - lastUpdateTime > 250) {
+                  const diffBytes = event.loaded - lastLoaded;
+                  const diffTime = (now - lastUpdateTime) / 1000;
+                  const speed = diffTime > 0 ? diffBytes / diffTime : 0;
+                
+                  lastUpdateTime = now;
+                  lastLoaded = event.loaded;
+                
+                  const progress = Math.min(99, Math.round((event.loaded / event.total) * 100));
+                  const remainingBytes = Math.max(0, event.total - event.loaded);
+                  const etaSeconds = speed > 0 ? remainingBytes / speed : 0;
+                
+                  updateQueueItem(item.id, {
+                    uploadedBytes: event.loaded,
+                    progress,
+                    speed,
+                    timeRemaining: etaSeconds
+                  });
+                }
+              }
+            };
           
-          xhr.onload = () => {
-            activeXhrs.current.delete(xhr);
-            if (xhr.status >= 200 && xhr.status < 300) {
-              resolve();
-            } else {
-              reject(new Error(`HTTP ${xhr.status} ${xhr.statusText}`));
-            }
-          };
+            xhr.onload = () => {
+              activeXhrs.current.delete(xhr);
+              if (xhr.status >= 200 && xhr.status < 300) {
+                resolve();
+              } else {
+                reject(new Error(`The video storage refused the file (HTTP ${xhr.status}).`));
+              }
+            };
           
-          xhr.onerror = () => {
-            activeXhrs.current.delete(xhr);
-            reject(new Error("Network error"));
-          };
+            xhr.onerror = () => {
+              activeXhrs.current.delete(xhr);
+              reject(new Error("The upload was interrupted. Check the internet and press Start Upload to try again."));
+            };
           
-          xhr.onabort = () => {
-            activeXhrs.current.delete(xhr);
-            reject(new Error("Upload cancelled"));
-          };
+            xhr.onabort = () => {
+              activeXhrs.current.delete(xhr);
+              reject(new Error(restarted
+                ? "The connection to the video storage was dropped. Press Start Upload to try again."
+                : "Upload cancelled"));
+            };
           
-          xhr.send(item.file);
-        });
+            xhr.send(item.file);
+          });
+          upload = { videoId, objectKey };
+        }
         
         if (isCancelled.current) throw new Error("Upload cancelled");
         
@@ -558,19 +581,35 @@ function UploadVideoModal({ courseId, onClose, onSuccess }) {
           uploadedBytes: item.file.size,
           progress: 100,
           timeRemaining: 0,
-          status: "PROCESSING"
+          status: "PROCESSING",
+          upload
         });
         
-        const saveRes = await fetch(`${baseApiHost}/api/videos/upload-complete`, {
-          method: "POST",
-          headers,
-          credentials: "include",
-          body: JSON.stringify({ videoId, objectKey, duration: await readVideoDuration(item.file) }),
-          signal: abortControllerRef.current.signal
-        });
+        // The file is safe in the storage: a short network drop here must not cost a new upload
+        const duration = await readVideoDuration(item.file);
+        let saveRes;
+        for (let attempt = 1; ; attempt++) {
+          try {
+            saveRes = await fetch(`${baseApiHost}/api/videos/upload-complete`, {
+              method: "POST",
+              headers,
+              credentials: "include",
+              body: JSON.stringify({ ...upload, duration }),
+              signal: abortControllerRef.current.signal
+            });
+            if (saveRes.status < 500 || attempt === 3) break;
+          } catch (netErr) {
+            if (netErr.name === "AbortError" || attempt === 3) throw netErr;
+          }
+          await new Promise((r) => setTimeout(r, attempt * 2000));
+        }
 
         if (!saveRes.ok) {
           const errorData = await saveRes.json().catch(() => ({}));
+          if (saveRes.status === 404 || saveRes.status === 409) {
+            createdVideoId = createdVideoId || upload.videoId;
+            upload = null; // not in the storage after all: send the file again next time
+          }
           throw new Error(errorData.error || "Failed to save video metadata");
         }
         
@@ -578,7 +617,15 @@ function UploadVideoModal({ courseId, onClose, onSuccess }) {
         someCompleted = true;
         
       } catch (err) {
-        if (isCancelled.current || err.message === "Upload cancelled" || err.name === 'AbortError') {
+        const cancelled = isCancelled.current || err.message === "Upload cancelled" || err.name === "AbortError";
+        const leftover = cancelled ? upload?.videoId || createdVideoId : !upload && createdVideoId;
+        if (leftover) {
+          // No half-uploaded video may stay behind
+          fetch(`${baseApiHost}/api/videos/${leftover}`, { method: "DELETE", headers, credentials: "include" }).catch(() => {});
+          updateQueueItem(item.id, { upload: null });
+        }
+        someUnfinished = true;
+        if (cancelled) {
            updateQueueItem(item.id, { status: "CANCELLED" });
         } else {
            console.error(err);
@@ -588,7 +635,8 @@ function UploadVideoModal({ courseId, onClose, onSuccess }) {
     }
     
     setIsUploading(false);
-    if (someCompleted) {
+    // Stay open when something failed, otherwise the admin never sees why
+    if (someCompleted && !someUnfinished) {
       onSuccess();
     }
   };

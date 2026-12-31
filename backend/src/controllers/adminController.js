@@ -2,7 +2,7 @@ import bcrypt from "bcryptjs";
 import Admin from "../models/Admin.js";
 import Student from "../models/Student.js";
 import Course from "../models/Course.js";
-import Video from "../models/Video.js";
+import Video, { UPLOADED } from "../models/Video.js";
 import CourseAccess from "../models/CourseAccess.js";
 import { invalidateUserSessionCache } from "../middleware/authMiddleware.js";
 
@@ -27,7 +27,7 @@ export const getDashboardStats = async (req, res) => {
       Student.countDocuments({ status: "blocked" }),
       Course.countDocuments(),
       Course.countDocuments({ status: "active" }),
-      Video.countDocuments(),
+      Video.countDocuments(UPLOADED),
       CourseAccess.countDocuments({ 
         status: "active", 
         expiryDate: { $gte: startOfToday } 

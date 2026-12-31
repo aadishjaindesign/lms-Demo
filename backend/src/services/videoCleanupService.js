@@ -18,7 +18,9 @@ export const cleanExpiredVideos = async () => {
     const expiredVideos = await Video.find({
       $or: [
         { expiresAt: { $lte: now } },
-        { expiresAt: { $exists: false }, uploadedAt: { $lte: expirationFallback } }
+        { expiresAt: { $exists: false }, uploadedAt: { $lte: expirationFallback } },
+        // Uploads that never finished
+        { processingStatus: 'pending', createdAt: { $lte: new Date(Date.now() - 24 * 60 * 60 * 1000) } }
       ]
     });
     

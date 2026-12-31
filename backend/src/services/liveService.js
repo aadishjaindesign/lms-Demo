@@ -71,6 +71,8 @@ const handleChange = async (change) => {
   const updated = change.updateDescription?.updatedFields || {};
   const docId = String(change.documentKey._id);
   // Encoding percentage of a video: only the admin's progress label needs it
+  const videoTouched = updated.processingProgress !== undefined || updated.processingStatus;
+  if (topic === 'videos' && updated.processingBeatAt && !videoTouched) return; // "still working" mark, nothing to show
   const progressOnly = topic === 'videos' && updated.processingProgress !== undefined && !updated.processingStatus;
 
   // Which students does this concern? null = unknown (deleted documents carry no owner): all of them.
@@ -124,6 +126,7 @@ const watch = () => {
           'fullDocument.currentSessionId': 1,
           'updateDescription.updatedFields.processingProgress': 1,
           'updateDescription.updatedFields.processingStatus': 1,
+          'updateDescription.updatedFields.processingBeatAt': 1,
         },
       },
     ],

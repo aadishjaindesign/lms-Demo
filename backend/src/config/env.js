@@ -15,6 +15,22 @@ dotenv.config({ path: [
   path.join(__dirname, "../../.env")
 ], quiet: true });
 
+// Hosting panels ask for name and value separately. Pasting the whole "NAME=value" line into the
+// value box is an easy mistake, and only shows up later as a confusing error (e.g. failed uploads).
+export const cleanEnvValue = (name, value) => {
+  let v = value.trim();
+  if (v.startsWith(`${name}=`)) v = v.slice(name.length + 1).trim();
+  if (v.length > 1 && /^(".*"|'.*')$/.test(v)) v = v.slice(1, -1);
+  return v;
+};
+for (const [name, value] of Object.entries(process.env)) {
+  if (!value.trim().startsWith(`${name}=`) && !name.startsWith('R2_')) continue;
+  const cleaned = cleanEnvValue(name, value);
+  if (cleaned === value) continue;
+  process.env[name] = cleaned;
+  console.warn(`⚠️  ${name} was not pasted cleanly (extra name, quotes or spaces). Using the cleaned value; please fix it in the hosting panel.`);
+}
+
 const r2Vars = [
   'R2_BUCKET_NAME',
   'R2_ACCOUNT_ID',

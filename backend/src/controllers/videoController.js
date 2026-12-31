@@ -1,13 +1,24 @@
-import Video from "../models/Video.js";
+import Video, { UPLOADED } from "../models/Video.js";
 import Course from "../models/Course.js";
 import { cloudinary } from "../config/cloudinary.js";
 import { r2Client } from "../config/r2.js";
-import { CreateMultipartUploadCommand, UploadPartCommand, CompleteMultipartUploadCommand, DeleteObjectCommand, GetObjectCommand, AbortMultipartUploadCommand, PutObjectCommand } from "@aws-sdk/client-s3";
+import { CreateMultipartUploadCommand, UploadPartCommand, CompleteMultipartUploadCommand, DeleteObjectCommand, GetObjectCommand, HeadObjectCommand, AbortMultipartUploadCommand, PutObjectCommand } from "@aws-sdk/client-s3";
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
 import crypto from "crypto";
 import { hasCourseAccess } from "../services/courseAccessService.js";
 import { videoQueue } from "../config/queue.js";
 import { notifyVideoReady } from "../services/notificationService.js";
+
+// Size of a stored file, or null when it is not there. Throws when the storage refuses us (wrong keys).
+const getStoredSize = async (key) => {
+  try {
+    const head = await r2Client.send(new HeadObjectCommand({ Bucket: process.env.R2_BUCKET_NAME, Key: key }));
+    return head.ContentLength ?? 0;
+  } catch (err) {
+    if (err.$metadata?.httpStatusCode === 404 || err.name === "NotFound") return null;
+    throw err;
+  }
+};
 
 // Generate upload signature for direct Cloudinary chunked upload
 export const generateSignature = async (req, res) => {
@@ -100,7 +111,7 @@ export const uploadVideo = async (req, res) => {
 export const getCourseVideos = async (req, res) => {
   try {
     const { courseId } = req.params;
-    const videos = await Video.find({ courseId }).sort({ createdAt: -1 }).lean();
+    const videos = await Video.find({ courseId, ...UPLOADED }).sort({ createdAt: -1 }).lean();
     res.status(200).json(videos);
   } catch (error) {
     console.error("Get course videos error:", error);
@@ -150,7 +161,8 @@ export const deleteVideo = async (req, res) => {
         await r2Client.send(command);
       } catch (r2Err) {
         console.error("Failed to delete R2 object:", r2Err);
-        return res.status(500).json({ error: "Failed to delete from storage" });
+        // A cancelled upload usually has no file at all: still remove its record
+        if (video.processingStatus !== "pending") return res.status(500).json({ error: "Failed to delete from storage" });
       }
     } else if (video.publicId) {
       await cloudinary.uploader.destroy(video.publicId, { resource_type: "video" });
@@ -509,6 +521,14 @@ export const generatePresignedUrl = async (req, res) => {
     const uuid = crypto.randomUUID();
     const objectKey = `videos/${courseId}/${uuid}-${sanitizedFilename}`;
 
+    // A signed URL is made without asking R2, so wrong keys would only show after sending the whole file
+    try {
+      await getStoredSize(objectKey);
+    } catch (storageErr) {
+      console.error(`[R2] Storage check failed (${storageErr.$metadata?.httpStatusCode || storageErr.name}). Check the R2_* environment variables.`);
+      return res.status(503).json({ error: "Video storage is not reachable. Check the R2 keys on the server." });
+    }
+
     const command = new PutObjectCommand({
       Bucket: process.env.R2_BUCKET_NAME,
       Key: objectKey,
@@ -559,11 +579,25 @@ export const uploadComplete = async (req, res) => {
       return res.status(404).json({ error: "Video not found" });
     }
 
+    // Asked twice (the first answer got lost): it is already being processed
+    if (video.processingStatus !== "pending") {
+      return res.status(200).json({ message: "Upload already completed", video });
+    }
+    if (video.objectKey !== objectKey) {
+      return res.status(400).json({ error: "This file does not belong to this video" });
+    }
+    const storedSize = await getStoredSize(objectKey);
+    if (!storedSize) {
+      return res.status(409).json({ error: "The video file did not reach the storage. Please upload it again." });
+    }
+    video.size = storedSize;
+
     const parsedDuration = Math.round(Number(duration));
     if (Number.isFinite(parsedDuration) && parsedDuration > 0) {
       video.duration = parsedDuration;
     }
     video.processingStatus = "processing";
+    video.processingBeatAt = new Date();
     await video.save();
 
     console.log(`[PROCESS] QUEUING_VIDEO ${video._id}`);

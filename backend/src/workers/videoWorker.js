@@ -1,5 +1,5 @@
 import { Worker } from 'bullmq';
-import { connection, hasRedis, setLocalProcessor, videoQueue } from '../config/queue.js';
+import { connection, hasRedis, localVideoIds, setLocalProcessor, videoQueue } from '../config/queue.js';
 import ffmpeg from 'fluent-ffmpeg';
 import ffmpegInstaller from '@ffmpeg-installer/ffmpeg';
 import ffprobeInstaller from '@ffprobe-installer/ffprobe';
@@ -34,7 +34,30 @@ console.log('[WORKER] ffmpeg path:', ffmpegInstaller.path);
 console.log('[WORKER] ffprobe path:', ffprobeInstaller.path);
 const BUCKET_NAME = process.env.R2_BUCKET_NAME;
 
+const BEAT_MS = 30 * 1000;
+const STALE_MS = 2 * 60 * 1000; // no beat for this long = the server that was encoding is gone
+const MAX_ATTEMPTS = 3; // a video that keeps killing the server must not be retried forever
+
+const canResume = () => !hasRedis && process.env.NODE_ENV === 'production';
+
+const beat = (videoId) =>
+  Video.updateMany({ _id: { $in: [videoId, ...localVideoIds] } }, { processingBeatAt: new Date() })
+    .catch((err) => console.error('[WORKER] Beat failed:', err.message));
+
 const processVideoJob = async (job) => {
+  const beatTimer = setInterval(() => beat(job.data.videoId), BEAT_MS);
+  try {
+    await Video.updateOne(
+      { _id: job.data.videoId },
+      { $set: { processingBeatAt: new Date() }, $inc: { processingAttempts: 1 } }
+    );
+    await encodeVideo(job);
+  } finally {
+    clearInterval(beatTimer);
+  }
+};
+
+const encodeVideo = async (job) => {
   const { videoId } = job.data;
   
   console.log(`[WORKER] JOB_STARTED for video ${videoId}`);
@@ -63,10 +86,11 @@ const processVideoJob = async (job) => {
   };
 
   // 1. Prepare temporary directory
-  const tempDir = path.join(os.tmpdir(), `hls_${videoId}`);
-  if (!fs.existsSync(tempDir)) {
-    fs.mkdirSync(tempDir, { recursive: true });
+  // (new folder every time: after a crash an old ffmpeg may still be writing into the previous one)
+  for (const old of fs.readdirSync(os.tmpdir()).filter((name) => name.startsWith(`hls_${videoId}`))) {
+    fs.rmSync(path.join(os.tmpdir(), old), { recursive: true, force: true });
   }
+  const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), `hls_${videoId}_`));
 
   try {
     // 2. Download the video locally via native AWS SDK Stream
@@ -149,6 +173,7 @@ const processVideoJob = async (job) => {
         .outputOptions([
           `-threads ${threads}`,
           "-vf scale=-2:'if(gt(ih,360),360,ih)'",
+          '-pix_fmt yuv420p',   // 10-bit/HDR and 4:4:4 recordings: browsers can't play them, baseline can't encode them
           '-b:v 600k', '-maxrate 700k', '-bufsize 900k',
           '-c:a aac',           // Explicit AAC audio codec (fixes no audio issue)
           '-b:a 96k',           // Raised from 64k — ensures audio is clear
@@ -165,6 +190,7 @@ const processVideoJob = async (job) => {
           .outputOptions([
             `-threads ${threads}`,
             "-vf scale=-2:'if(gt(ih,720),720,ih)'",
+            '-pix_fmt yuv420p',   // 10-bit/HDR and 4:4:4 recordings: browsers can't play them, baseline can't encode them
             '-b:v 2000k', '-maxrate 2200k', '-bufsize 3000k',
             '-c:a aac',           // Explicit AAC audio codec
             '-b:a 128k',
@@ -205,6 +231,7 @@ const processVideoJob = async (job) => {
           '-maxrate 1500k',     // Enforce maximum bitrate to prevent huge sizes
           '-bufsize 3000k',     // Buffer size for maxrate
           "-vf scale=-2:'if(gt(ih,720),720,ih)'", // Scale to 720p (only if larger)
+          '-pix_fmt yuv420p',
           '-c:a aac',
           '-b:a 128k',
           '-movflags +faststart'
@@ -291,7 +318,7 @@ const processVideoJob = async (job) => {
 
     // 6. Update Video status in DB
     console.log(`[WORKER] DB_UPDATE_STARTED`);
-    await Video.findByIdAndUpdate(
+    const saved = await Video.findByIdAndUpdate(
       videoId,
       {
         hlsReady: true,
@@ -303,13 +330,15 @@ const processVideoJob = async (job) => {
       { new: true, upsert: false }
     );
     console.log(`[WORKER] PROCESSING_COMPLETED for video ${videoId}`);
-    await notifyVideoReady(video);
+    if (saved) await notifyVideoReady(video); // null: deleted by the admin meanwhile
 
   } catch (error) {
     console.error(`[WORKER][ERROR] Processing failed for video ${videoId}:`, error.message);
     
     try {
-      await Video.findByIdAndUpdate(videoId, { processingStatus: 'failed' });
+      // Without Redis a passing problem gets more tries: resumeUnfinishedVideos picks it up again
+      const willRetry = canResume() && video.processingAttempts < MAX_ATTEMPTS;
+      if (!willRetry) await Video.findByIdAndUpdate(videoId, { processingStatus: 'failed' });
     } catch (dbErr) {
       console.error(`[WORKER][ERROR] Failed to update video status to failed:`, dbErr.message);
     }
@@ -352,14 +381,36 @@ if (hasRedis) {
 
 console.log('[WORKER] Video processing worker started and listening for jobs...');
 
-// The in-server queue is lost on a restart: pick up the videos that were still being processed
+// The in-server queue is lost on a restart: pick up the videos nobody is working on any more
 export const resumeUnfinishedVideos = async () => {
-  if (hasRedis || process.env.NODE_ENV !== 'production') return;
+  if (!canResume()) return;
   try {
-    const videos = await Video.find({ processingStatus: 'processing', storageProvider: 'r2' }).select('_id').lean();
-    for (const v of videos) await videoQueue.add('process-video', { videoId: v._id.toString() });
-    if (videos.length > 0) console.log(`[WORKER] Resuming ${videos.length} unfinished video(s)`);
+    const staleSince = new Date(Date.now() - STALE_MS);
+    const videos = await Video.find({
+      processingStatus: 'processing',
+      storageProvider: 'r2',
+      $or: [
+        { processingBeatAt: { $lt: staleSince } },
+        { processingBeatAt: null, updatedAt: { $lt: staleSince } },
+      ],
+    }).select('_id processingAttempts').lean();
+    for (const v of videos) {
+      const videoId = v._id.toString();
+      if (localVideoIds.has(videoId)) continue;
+      if ((v.processingAttempts || 0) >= MAX_ATTEMPTS) {
+        console.error(`[WORKER][ERROR] Giving up on video ${videoId} after ${MAX_ATTEMPTS} attempts`);
+        await Video.updateOne({ _id: videoId }, { processingStatus: 'failed' });
+        continue;
+      }
+      console.log(`[WORKER] Resuming unfinished video ${videoId}`);
+      await videoQueue.add('process-video', { videoId });
+    }
   } catch (err) {
     console.error('[WORKER][ERROR] Could not resume videos:', err.message);
   }
+};
+
+export const startVideoResumer = () => {
+  resumeUnfinishedVideos();
+  setInterval(resumeUnfinishedVideos, 60 * 1000).unref();
 };

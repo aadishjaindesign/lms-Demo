@@ -1,5 +1,5 @@
 import CourseAccess from '../models/CourseAccess.js';
-import Video from '../models/Video.js';
+import Video, { UPLOADED } from '../models/Video.js';
 import { hasCourseAccess } from '../services/courseAccessService.js';
 import Course from '../models/Course.js';
 import Student from '../models/Student.js';
@@ -259,7 +259,7 @@ export const getMyCourses = async (req, res) => {
     if (accessibleCourses.length > 0) {
       const courseIds = accessibleCourses.map(c => c._id);
       const videoCounts = await Video.aggregate([
-        { $match: { courseId: { $in: courseIds } } },
+        { $match: { courseId: { $in: courseIds }, ...UPLOADED } },
         { $group: { _id: "$courseId", count: { $sum: 1 } } }
       ]);
       const countMap = new Map(videoCounts.map(item => [item._id.toString(), item.count]));
@@ -311,7 +311,7 @@ export const getCourseVideos = async (req, res) => {
       return res.status(403).json({ error: accessCheck.reason });
     }
 
-    const videos = await Video.find({ courseId }).sort({ createdAt: -1 }).lean();
+    const videos = await Video.find({ courseId, ...UPLOADED }).sort({ createdAt: -1 }).lean();
     res.status(200).json(videos);
   } catch (error) {
     res.status(500).json({ error: 'Failed to fetch course videos' });

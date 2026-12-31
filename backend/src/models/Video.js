@@ -65,6 +65,14 @@ const VideoSchema = new mongoose.Schema(
       type: Number,
       default: 0,
     },
+    // Touched regularly by the server that is encoding, so another server never takes over its video
+    processingBeatAt: {
+      type: Date,
+    },
+    processingAttempts: {
+      type: Number,
+      default: 0,
+    },
     hlsReady: {
       type: Boolean,
       default: false,
@@ -86,5 +94,8 @@ VideoSchema.index({ expiresAt: 1 });
 VideoSchema.index({ courseId: 1, createdAt: -1 });
 VideoSchema.index({ courseId: 1, order: 1 });
 VideoSchema.index({ status: 1 });
+
+// "pending" = the browser has not finished sending the file: not a video anyone can play yet
+export const UPLOADED = { processingStatus: { $ne: "pending" } };
 
 export default mongoose.models.Video || mongoose.model("Video", VideoSchema);
